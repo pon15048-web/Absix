@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>빨간 전사 조타의 질주</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #111;
+            font-family: 'Pretendard', sans-serif;
+            touch-action: manipulation;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            background-color: #222;
+            display: block;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+        }
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            max-width: 500px;
+            pointer-events: none;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 20px;
+            color: white;
+            z-index: 5;
+        }
+        .stats-box {
+            background: rgba(0,0,0,0.7);
+            padding: 10px 20px;
+            border-radius: 15px;
+            border: 2px solid #ef4444;
+            backdrop-filter: blur(5px);
+        }
+        #menu-screen {
+            position: absolute;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 10;
+        }
+        .jota-card {
+            background: linear-gradient(135deg, #ef4444 0%, #991b1b 100%);
+            padding: 30px;
+            border-radius: 24px;
+            text-align: center;
+            box-shadow: 0 15px 35px rgba(239, 68, 68, 0.4);
+            margin-bottom: 25px;
+            border: 3px solid rgba(255,255,255,0.2);
+        }
+        .btn {
+            background-color: #fff;
+            color: #ef4444;
+            padding: 16px 48px;
+            border-radius: 9999px;
+            font-size: 1.5rem;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            pointer-events: auto;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 20px rgba(255,255,255,0.4);
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui-layer">
+        <div class="stats-box">
+            <div class="text-[10px] uppercase tracking-widest opacity-70">Distance</div>
+            <div id="score" class="text-2xl font-black">0m</div>
+        </div>
+        <div class="stats-box text-right">
+            <div class="text-[10px] uppercase tracking-widest opacity-70">Best</div>
+            <div id="high-score" class="text-2xl font-black">0m</div>
+        </div>
+    </div>
+
+    <div id="menu-screen">
+        <div class="jota-card">
+            <div class="text-6xl mb-4">🏎️</div>
+            <h1 class="text-4xl font-black italic tracking-tighter uppercase mb-1">JOTA RACING</h1>
+            <p class="text-xs font-bold opacity-80 uppercase tracking-widest">The Red Striker on Road</p>
+        </div>
+        <p class="mb-10 text-center px-10 text-gray-400 leading-relaxed">
+            빨간 유니폼을 입은 조타가 차를 타고 질주합니다!<br>
+            <span class="text-white font-bold">방향키</span> 또는 <span class="text-white font-bold">화면 터치</span>로 다른 차를 피하세요.
+        </p>
+        <button id="start-btn" class="btn">Start Race</button>
+    </div>
+</div>
+
+<script>
+    /**
+     * Jota Racing Game
+     * Features: Red-suited football player 'Jota' in a car, obstacle avoidance.
+     */
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('start-btn');
+    const menuScreen = document.getElementById('menu-screen');
+    const scoreElement = document.getElementById('score');
+    const highScoreElement = document.getElementById('high-score');
+
+    // Game variables
+    let gameState = 'menu';
+    let score = 0;
+    let highScore = 0;
+    let gameSpeed = 1;
+    let lastTime = 0;
+    let spawnTimer = 0;
+    let roadOffset = 0;
+
+    // Player (Jota) Settings
+    const player = {
+        x: 0,
+        y: 0,
+        width: 65,
+        height: 110,
+        targetX: 0,
+        color: '#ef4444' // Red
+    };
+
+    let obstacles = [];
+    const obstacleColors = ['#f59e0b', '#3b82f6', '#10b981', '#6366f1', '#94a3b8', '#ffffff'];
+
+    function init() {
+        resize();
+        window.addEventListener('resize', resize);
+        
+        // Input Handling
+        window.addEventListener('keydown', (e) => {
+            if (gameState !== 'playing') return;
+            if (e.key === 'ArrowLeft') player.targetX -= 60;
+            if (e.key === 'ArrowRight') player.targetX += 60;
+        });
+        
+        canvas.addEventListener('mousedown', handleInput);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            handleInput(e);
+        }, { passive: false });
+
+        startBtn.addEventListener('click', startGame);
+    }
+
+    function resize() {
+        const maxWidth = 500;
+        canvas.width = Math.min(window.innerWidth, maxWidth);
+        canvas.height = window.innerHeight;
+        player.y = canvas.height - 180;
+        player.x = canvas.width / 2 - player.width / 2;
+        player.targetX = player.x;
+    }
+
+    function handleInput(e) {
+        if (gameState !== 'playing') return;
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const rect = canvas.getBoundingClientRect();
+        const x = clientX - rect.left;
+        
+        if (x < canvas.width / 2) player.targetX -= 80;
+        else player.targetX += 80;
+    }
+
+    function startGame() {
+        score = 0;
+        gameSpeed = 1;
+        obstacles = [];
+        player.x = canvas.width / 2 - player.width / 2;
+        player.targetX = player.x;
+        gameState = 'playing';
+        menuScreen.style.display = 'none';
+        lastTime = performance.now();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function gameOver() {
+        gameState = 'gameover';
+        if (score > highScore) {
+            highScore = Math.floor(score);
+            highScoreElement.innerText = `${highScore}m`;
+        }
+        menuScreen.style.display = 'flex';
+        menuScreen.querySelector('h1').innerText = 'CRASH!';
+        menuScreen.querySelector('p').innerText = `최종 주행 거리: ${Math.floor(score)}m`;
+        startBtn.innerText = 'Try Again';
+    }
+
+    function spawnObstacle() {
+        const width = 60;
+        const height = 105;
+        // Lane based spawning for better playability
+        const lanes = 4;
+        const laneWidth = canvas.width / lanes;
+        const lane = Math.floor(Math.random() * lanes);
+        const x = lane * laneWidth + (laneWidth - width) / 2;
+        
+        const speed = (5 + Math.random() * 5) * gameSpeed;
+        const color = obstacleColors[Math.floor(Math.random() * obstacleColors.length)];
+        
+        obstacles.push({ x, y: -200, width, height, speed, color });
+    }
+
+    function drawCar(x, y, width, height, color, isPlayer) {
+        ctx.save();
+        ctx.translate(x, y);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath();
+        ctx.roundRect(4, 4, width, height, 12);
+        ctx.fill();
+
+        // Main Body
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, width, height, 12);
+        ctx.fill();
+        
+        // Roof Details
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.fillRect(5, height * 0.3, width - 10, height * 0.4);
+
+        // Windows
+        ctx.fillStyle = '#1e293b';
+        // Front window
+        ctx.beginPath();
+        ctx.roundRect(8, height * 0.15, width - 16, height * 0.2, 5);
+        ctx.fill();
+        // Rear window
+        ctx.beginPath();
+        ctx.roundRect(8, height * 0.65, width - 16, height * 0.15, 5);
+        ctx.fill();
+
+        // Headlights / Tail lights
+        if (isPlayer) {
+            ctx.fillStyle = '#fff'; // Front lights
+            ctx.fillRect(8, 5, 12, 6);
+            ctx.fillRect(width - 20, 5, 12, 6);
+        } else {
+            ctx.fillStyle = '#ef4444'; // Rear lights (for obstacles)
+            ctx.fillRect(8, height - 10, 12, 6);
+            ctx.fillRect(width - 20, height - 10, 12, 6);
+        }
+
+        // Jota Character (The Striker in Red)
+        if (isPlayer) {
+            // Player Head
+            ctx.fillStyle = '#fde047'; // Hair
+            ctx.beginPath();
+            ctx.arc(width/2, height * 0.45, 11, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#ffdbac'; // Skin
+            ctx.beginPath();
+            ctx.arc(width/2, height * 0.45, 9, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Red Uniform Shoulders
+            ctx.fillStyle = '#ef4444'; 
+            ctx.beginPath();
+            ctx.roundRect(width/2 - 18, height * 0.5, 36, 12, 4);
+            ctx.fill();
+        }
+
+        ctx.restore();
+    }
+
+    function update(dt) {
+        if (gameState !== 'playing') return;
+
+        // Increase score and speed
+        score += dt * 0.04 * gameSpeed;
+        scoreElement.innerText = `${Math.floor(score)}m`;
+        gameSpeed = 1 + (score / 1500);
+
+        // Road Animation
+        roadOffset = (roadOffset + (gameSpeed * 12)) % 100;
+
+        // Smooth player movement
+        player.x += (player.targetX - player.x) * 0.18;
+        
+        // Bounds
+        if (player.x < 15) { player.x = 15; player.targetX = 15; }
+        if (player.x > canvas.width - player.width - 15) { 
+            player.x = canvas.width - player.width - 15; 
+            player.targetX = canvas.width - player.width - 15; 
+        }
+
+        // Obstacle spawning logic
+        spawnTimer -= dt;
+        if (spawnTimer <= 0) {
+            spawnObstacle();
+            spawnTimer = Math.max(200, 800 - (score * 0.25));
+        }
+
+        // Update obstacles
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            const o = obstacles[i];
+            o.y += o.speed;
+
+            if (o.y > canvas.height) {
+                obstacles.splice(i, 1);
+                continue;
+            }
+
+            // Collision Detection
+            const p = 10; // Collision Padding
+            if (player.x + p < o.x + o.width - p &&
+                player.x + player.width - p > o.x + p &&
+                player.y + p < o.y + o.height - p &&
+                player.y + player.height - p > o.y + p) {
+                gameOver();
+            }
+        }
+    }
+
+    function draw() {
+        // Draw Road Background
+        ctx.fillStyle = '#333';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Draw Grass/Shoulder
+        ctx.fillStyle = '#14532d';
+        ctx.fillRect(0, 0, 15, canvas.height);
+        ctx.fillRect(canvas.width - 15, 0, 15, canvas.height);
+
+        // Draw Lanes
+        ctx.strokeStyle = '#fff';
+        ctx.setLineDash([40, 60]);
+        ctx.lineWidth = 4;
+        ctx.lineDashOffset = -roadOffset;
+        
+        // Center lane
+        ctx.beginPath();
+        ctx.moveTo(canvas.width / 2, 0);
+        ctx.lineTo(canvas.width / 2, canvas.height);
+        ctx.stroke();
+        
+        // Side lanes
+        ctx.globalAlpha = 0.3;
+        ctx.beginPath();
+        ctx.moveTo(canvas.width * 0.25, 0);
+        ctx.lineTo(canvas.width * 0.25, canvas.height);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(canvas.width * 0.75, 0);
+        ctx.lineTo(canvas.width * 0.75, canvas.height);
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
+        ctx.setLineDash([]);
+
+        // Draw Obstacles
+        obstacles.forEach(o => drawCar(o.x, o.y, o.width, o.height, o.color, false));
+
+        // Draw Player (Jota)
+        drawCar(player.x, player.y, player.width, player.height, player.color, true);
+    }
+
+    function gameLoop(timestamp) {
+        if (gameState !== 'playing') return;
+        const dt = timestamp - lastTime;
+        lastTime = timestamp;
+
+        update(dt);
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // Initialize and run
+    init();
+
+</script>
+</body>
+</html>
+
